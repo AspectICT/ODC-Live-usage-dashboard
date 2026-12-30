@@ -50,5 +50,3 @@ Beide bestanden staan in `.gitignore`.
 
 - Compute replicas en custom code zijn maxima en worden niet opgeteld.
 - Voor die meetwaarden geeft de API alleen ID's; het dashboard zoekt de naam op bij de andere meetwaarden.
-- Het font New Black zit niet in deze repository. Zet het als `public/newblack-medium.woff2` neer
-  als je het wilt gebruiken.

@@ -99,7 +99,7 @@ async function loadUsage(envKey) {
 }
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.png': 'image/png', '.woff2': 'font/woff2' };
-const FILES = ['index.html', 'aspect-white.png', 'newblack-medium.woff2'];
+const FILES = ['index.html', 'aspect-white.png', 'NewBlackTypeface-Medium.woff2'];
 
 function send(res, status, body, type = 'application/json; charset=utf-8') {
   res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
@@ -128,7 +128,7 @@ async function handle(req, res) {
 
   const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
   if (!FILES.includes(name)) return send(res, 404, '{}');
-  // Het merkfont is optioneel en zit niet in de repository.
+  // Een ontbrekend bestand (zoals het merkfont) mag de pagina niet laten falen.
   const file = await readFile(path.join(ROOT, 'public', name)).catch(() => null);
   if (!file) return send(res, 404, '{}');
   return send(res, 200, file, TYPES[path.extname(name)]);

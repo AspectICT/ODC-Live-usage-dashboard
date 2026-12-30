@@ -2,5 +2,3 @@
 usage-by-asset.json
 environments.json
 .env
-# Merkfont: niet openbaar verspreiden; zonder dit bestand valt de pagina terug op Arial
-public/newblack-medium.woff2
