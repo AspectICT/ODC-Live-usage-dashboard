@@ -20,6 +20,21 @@ Het secret wordt niet opgeslagen. De server luistert alleen op 127.0.0.1.
 Je kunt de vragen overslaan met de omgevingsvariabelen `ODC_DOMAIN`, `ODC_CLIENT_ID` en
 `ODC_CLIENT_SECRET`. Met `PORT` kies je een andere poort.
 
+## Gegevens bewaren (Windows)
+
+```
+powershell -ExecutionPolicy Bypass -File start.ps1
+```
+
+De eerste keer vraagt het script de gegevens en bewaart ze in `.odc-dashboard.xml` in je
+gebruikersmap, met het secret versleuteld voor jouw Windows-account. Met `-Reset` voer je ze
+opnieuw in.
+
+## Certificaatfout
+
+Krijg je `UNABLE_TO_VERIFY_LEAF_SIGNATURE`, start dan met `node --use-system-ca server.mjs`
+(recente Node-versie) of gebruik `start.ps1`, dat dit zelf instelt.
+
 ## Demomodus
 
 `haal-usage-op.ps1` bewaart een respons als `usage-by-asset.json` en, als je de environment key

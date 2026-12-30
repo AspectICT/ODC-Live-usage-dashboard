@@ -144,7 +144,9 @@ if (!DEMO) {
   try {
     await getToken();
   } catch (err) {
-    console.error(`Aanmelden mislukt: ${err.message}`);
+    // Bij netwerkfouten staat de echte oorzaak in err.cause.
+    const cause = err.cause ? ` (${err.cause.code ?? err.cause.message})` : '';
+    console.error(`Aanmelden mislukt: ${err.message}${cause}`);
     process.exit(1);
   }
 }
