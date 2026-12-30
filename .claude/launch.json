@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "dashboard-demo", "runtimeExecutable": "node", "runtimeArgs": ["server.mjs", "--demo"], "port": 4318 }
+  ]
+}

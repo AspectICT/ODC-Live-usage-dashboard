@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ODC-verbruik per asset | Aspect</title>
+<style>
+  @font-face { font-family: "New Black"; src: url("newblack-medium.woff2") format("woff2"); font-weight: 500; }
+  :root { --navy:#1F1B39; --bg:#F6F3E8; --ink:#00244C; --muted:#5d6975; --line:#d8d6cd; --bar:#314F66; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 Inter, Arial, sans-serif; }
+  h1, h2, .value { font-family:"New Black", Arial, sans-serif; font-weight:500; }
+  header { background:var(--navy); color:#fff; padding:16px 24px; }
+  .wrap { max-width:1180px; margin:0 auto; }
+  header .wrap { display:flex; align-items:center; gap:24px; flex-wrap:wrap; }
+  header img { width:150px; height:auto; }
+  h1 { margin:0; font-size:22px; flex:1; }
+  h2 { margin:0 0 24px; font-size:18px; }
+  main { padding:24px; }
+  button, input, select { font:inherit; color:inherit; }
+  button { cursor:pointer; background:var(--card); border:1px solid var(--line); border-radius:20px; padding:6px 16px; }
+  button[aria-pressed="true"] { background:var(--navy); border-color:var(--navy); color:#fff; }
+  header button { background:transparent; color:#fff; border-color:#ffffff66; }
+  header button[aria-pressed="true"] { background:#fff; color:var(--navy); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:16px; }
+  .row .grow { flex:1; }
+  input, select { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:6px 14px; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:16px; margin-bottom:24px; }
+  .tile, section { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; }
+  .tile .label, .tile .sub, .note { color:var(--muted); font-size:13px; }
+  .tile .value { font-size:32px; color:var(--navy); margin:4px 0; }
+  section { margin-bottom:24px; }
+  .bar { display:grid; grid-template-columns:minmax(120px,280px) 1fr; gap:12px; align-items:center; padding:3px 0; }
+  .bar .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .bar .track { display:flex; align-items:center; gap:8px; min-width:0; }
+  .bar .fill { height:16px; background:var(--bar); border-radius:0 4px 4px 0; min-width:2px; }
+  .bar .num { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .bar:hover { background:#f1f0ea; }
+  .scroll { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+  th button { border:0; padding:0; background:none; font-weight:bold; }
+  .r { text-align:right; font-variant-numeric:tabular-nums; }
+  tr.detail td { background:#f7f6f1; color:var(--muted); padding-top:4px; padding-bottom:4px; }
+  td button { border:0; background:none; padding:0; text-align:left; }
+  .msg { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; margin-bottom:24px; }
+  .msg.error { border-color:#b3261e; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <img src="aspect-white.png" alt="Aspect">
+    <h1>ODC-verbruik per asset</h1>
+    <div class="row" id="envs" style="margin:0" role="group" aria-label="Omgeving"></div>
+    <button id="refresh">Vernieuwen</button>
+  </div>
+</header>
+<main class="wrap">
+  <div id="status" class="msg" role="status">Gegevens laden...</div>
+  <div id="content" hidden>
+    <div class="tiles" id="tiles"></div>
+    <div class="row" id="metrics" role="group" aria-label="Meetwaarde"></div>
+    <div class="row">
+      <input id="search" type="search" placeholder="Zoek op naam" aria-label="Zoek op naam">
+      <select id="type" aria-label="Type asset"></select>
+      <span class="grow"></span>
+      <span class="note" id="stamp"></span>
+    </div>
+    <section><h2 id="topTitle"></h2><div id="chart"></div></section>
+    <section id="typeSection"><h2>Verdeling naar type</h2><div id="types"></div></section>
+    <section><h2>Alle assets</h2><div class="scroll" id="table"></div></section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+const LABELS = {
+  applicationObjects: "Application Objects",
+  agentExecutions: "Agent-uitvoeringen",
+  maxComputeReplicas: "Compute replicas (piek)",
+  maxCustomCodeTotalDuration: "Custom code (maximum)",
+};
+const label = (m) => LABELS[m.id] ?? m.name;
+const isTotal = (m) => m.aggregation === "Total";
+const fmt = (v) => v.toLocaleString("nl-NL", { maximumFractionDigits: 2 });
+
+const state = { envs: [], env: null, metrics: [], metric: null, search: "", type: "", sort: "value", dir: -1, open: new Set(), at: 0 };
+let request = 0;
+
+async function getJson(url) {
+  const res = await fetch(url);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || "Ophalen mislukt.");
+  return body;
+}
+
+function status(text, isError = false) {
+  $("status").hidden = !text;
+  $("status").textContent = text;
+  $("status").classList.toggle("error", isError);
+}
+
+// Bij replicas en custom code geeft de API een ID als naam; neem de naam uit een andere meetwaarde.
+function resolveNames(metrics) {
+  const names = new Map();
+  for (const a of metrics.flatMap((m) => m.assets)) if (a.name !== a.assetKey) names.set(a.assetKey, a.name);
+  for (const a of metrics.flatMap((m) => m.assets)) {
+    if (a.name === a.assetKey) a.name = names.get(a.assetKey) ?? a.name;
+    for (const d of a.details ?? []) {
+      if (d.name !== d.detailKey) continue;
+      d.name = d.detailKey === a.assetKey ? a.name : names.get(d.detailKey) ?? `${d.type} ${d.detailKey.slice(0, 8)}`;
+    }
+  }
+  return metrics;
+}
+
+async function load(fresh = false) {
+  const mine = ++request;
+  status("Gegevens laden...");
+  $("content").hidden = true;
+  try {
+    const body = await getJson(`/api/usage?env=${encodeURIComponent(state.env)}${fresh ? "&fresh=1" : ""}`);
+    if (mine !== request) return;
+    state.metrics = resolveNames(body.metrics);
+    state.at = body.at;
+    if (!state.metrics.length) return status("Geen verbruik gevonden voor deze omgeving.");
+    if (!state.metrics.some((m) => m.id === state.metric)) {
+      state.metric = (state.metrics.find((m) => m.id === "applicationObjects") ?? state.metrics[0]).id;
+    }
+    status("");
+    $("content").hidden = false;
+    render();
+  } catch (err) {
+    if (mine === request) status(err.message, true);
+  }
+}
+
+function renderEnvs() {
+  $("envs").replaceChildren(...state.envs.map((e) => {
+    const b = el("button", { textContent: e.name, onclick: () => { state.env = e.key; state.open.clear(); renderEnvs(); load(); } });
+    b.setAttribute("aria-pressed", e.key === state.env);
+    return b;
+  }));
+}
+
+function tile(title, value, sub) {
+  return el("div", { className: "tile" },
+    el("div", { className: "label", textContent: title }),
+    el("div", { className: "value", textContent: value }),
+    el("div", { className: "sub", textContent: sub }));
+}
+
+// Totalen worden opgeteld; bij maxima is alleen de hoogste waarde zinvol.
+function renderTiles() {
+  $("tiles").replaceChildren(...state.metrics.map((m) => {
+    const top = [...m.assets].sort((a, b) => b.value - a.value)[0];
+    if (!top) return tile(label(m), "0", "geen assets");
+    return isTotal(m)
+      ? tile(label(m), fmt(m.assets.reduce((s, a) => s + a.value, 0)), `${m.assets.length} assets`)
+      : tile(label(m), fmt(top.value), top.name);
+  }));
+}
+
+function bars(rows, max) {
+  if (!rows.length) return [el("div", { className: "note", textContent: "Geen resultaten." })];
+  return rows.map(([name, value, extra]) => {
+    const fill = el("div", { className: "fill" });
+    fill.style.width = `calc((100% - 90px) * ${max ? value / max : 0})`;
+    return el("div", { className: "bar", title: `${name}: ${fmt(value)}${extra ? " (" + extra + ")" : ""}` },
+      el("div", { className: "name", textContent: name }),
+      el("div", { className: "track" }, fill, el("span", { className: "num", textContent: fmt(value) })));
+  });
+}
+
+function render() {
+  renderTiles();
+  $("metrics").replaceChildren(...state.metrics.map((m) => {
+    const b = el("button", { textContent: label(m), onclick: () => { state.metric = m.id; state.type = ""; state.open.clear(); render(); } });
+    b.setAttribute("aria-pressed", m.id === state.metric);
+    return b;
+  }));
+
+  const metric = state.metrics.find((m) => m.id === state.metric);
+  const types = [...new Set(metric.assets.map((a) => a.assetType))].sort();
+  $("type").replaceChildren(el("option", { value: "", textContent: "Alle typen" }), ...types.map((t) => el("option", { value: t, textContent: t })));
+  $("type").value = state.type;
+
+  const needle = state.search.toLowerCase();
+  const assets = metric.assets.filter((a) => (!state.type || a.assetType === state.type) && a.name.toLowerCase().includes(needle));
+  const total = assets.reduce((s, a) => s + a.value, 0);
+  const share = (a) => isTotal(metric) && total ? `${fmt(a.value / total * 100)}% van de selectie` : a.assetType;
+
+  const top = [...assets].sort((a, b) => b.value - a.value).slice(0, 15);
+  $("topTitle").textContent = assets.length > 15 ? `Top 15: ${label(metric)}` : label(metric);
+  $("chart").replaceChildren(...bars(top.map((a) => [a.name, a.value, share(a)]), top[0]?.value));
+
+  $("typeSection").hidden = !isTotal(metric);
+  if (isTotal(metric)) {
+    const sums = new Map();
+    for (const a of assets) sums.set(a.assetType, (sums.get(a.assetType) ?? 0) + a.value);
+    const rows = [...sums].sort((a, b) => b[1] - a[1]);
+    $("types").replaceChildren(...bars(rows, rows[0]?.[1]));
+  }
+
+  renderTable(assets);
+  $("stamp").textContent = `Opgehaald om ${new Date(state.at).toLocaleTimeString("nl-NL")}`;
+}
+
+function renderTable(assets) {
+  const cols = [["name", "Naam"], ["assetType", "Type"], ["revision", "Revisie"], ["value", "Waarde"]];
+  const head = el("tr", {}, ...cols.map(([key, text]) => {
+    const arrow = state.sort === key ? (state.dir > 0 ? " ▲" : " ▼") : "";
+    const th = el("th", { className: key === "value" || key === "revision" ? "r" : "" },
+      el("button", { textContent: text + arrow, onclick: () => {
+        state.dir = state.sort === key ? -state.dir : (key === "value" ? -1 : 1);
+        state.sort = key;
+        render();
+      } }));
+    return th;
+  }));
+  const sorted = [...assets].sort((a, b) => {
+    const x = a[state.sort] ?? "", y = b[state.sort] ?? "";
+    return state.dir * (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y)));
+  });
+  const rows = sorted.flatMap((a) => {
+    const details = a.details ?? [];
+    const open = state.open.has(a.assetKey);
+    const name = details.length
+      ? el("button", { textContent: `${open ? "▾" : "▸"} ${a.name}`, onclick: () => { open ? state.open.delete(a.assetKey) : state.open.add(a.assetKey); render(); } })
+      : a.name;
+    const main = el("tr", {},
+      el("td", {}, name),
+      el("td", { textContent: a.assetType }),
+      el("td", { className: "r", textContent: a.revision ?? "" }),
+      el("td", { className: "r", textContent: fmt(a.value) }));
+    if (!open) return [main];
+    return [main, ...[...details].sort((x, y) => y.value - x.value).map((d) => el("tr", { className: "detail" },
+      el("td", { textContent: "\u00a0\u00a0\u00a0\u00a0" + d.name }),
+      el("td", { textContent: d.type }),
+      el("td"),
+      el("td", { className: "r", textContent: fmt(d.value) })))];
+  });
+  $("table").replaceChildren(el("table", {}, el("thead", {}, head), el("tbody", {}, ...rows)));
+}
+
+$("search").oninput = (e) => { state.search = e.target.value; render(); };
+$("type").onchange = (e) => { state.type = e.target.value; render(); };
+$("refresh").onclick = () => (state.env ? load(true) : start());
+
+async function start() {
+  try {
+    const body = await getJson("/api/environments");
+    state.envs = [...body.environments].sort((a, b) => a.order - b.order);
+    state.env = (state.envs.find((e) => e.purpose === "Production") ?? state.envs[0]).key;
+    if (body.demo) document.querySelector("h1").textContent += " (demo)";
+    renderEnvs();
+    load();
+  } catch (err) {
+    status(err.message, true);
+  }
+}
+start();
+</script>
+</body>
+</html>
